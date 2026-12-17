@@ -33,13 +33,6 @@ ROUTES = {
         "rubika_fix": {"@vahid_abasiii": "@vahiid_abasii",
                        "@iman_tavakoli": "@iman_tavakolii"},
     },
-    "poshakatara": {
-        "prefix": "poshakatara:",
-        "bale": "@PoshakATARA",
-        "rubika": "",
-        "bale_fix": {"@FarshidAbasi": "@Farshid_Abbasi_1990"},
-        "rubika_fix": {},
-    },
 }
 
 def fix(t, table):
@@ -118,34 +111,38 @@ def rubika_send(chat, rtype, text, name, data, reply):
     if not (RT and chat):
         return None
     last = None
-    for attempt in range(3):
+    for attempt in range(8):
         try:
             if rtype is None:
                 body = {"chat_id": chat, "text": text}
                 if reply:
                     body["reply_to_message_id"] = reply
                 r = requests.post(f"{rub}/sendMessage", json=body,
-                                  timeout=120)
+                                  timeout=(15, 120))
             else:
+                # هر تلاش یک آدرس آپلود تازه می‌گیرد
                 u = requests.post(f"{rub}/requestSendFile",
-                                  json={"type": rtype}, timeout=60).json()
+                                  json={"type": rtype},
+                                  timeout=(15, 60)).json()
+                print("rubika upload host:", u["data"]["upload_url"][:40])
                 up = requests.post(u["data"]["upload_url"],
                                    files={"file": (name, data)},
-                                   timeout=300).json()
+                                   timeout=(15, 300)).json()
                 body = {"chat_id": chat, "file_id": up["data"]["file_id"],
                         "text": text}
                 if reply:
                     body["reply_to_message_id"] = reply
-                r = requests.post(f"{rub}/sendFile", json=body, timeout=120)
+                r = requests.post(f"{rub}/sendFile", json=body,
+                                  timeout=(15, 120))
             print("rubika", r.status_code, r.text[:200])
             j = r.json()
             if j.get("status") == "OK":
                 return j["data"].get("message_id")
             last = j
         except Exception as e:
-            print("rubika exception:", e)
+            print("rubika exception:", str(e)[:200])
             last = e
-        time.sleep(3 * (attempt + 1))
+        time.sleep(5)
     raise Exception(last)
 
 def run(fn, *a):
