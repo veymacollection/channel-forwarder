@@ -1,4 +1,5 @@
 import os, json, time, requests
+from concurrent.futures import ThreadPoolExecutor
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -107,11 +108,70 @@ def bale_album(chat, items, caption, reply):
         raise Exception(j)
     return [m["message_id"] for m in j["result"]]
 
+# سرور آپلود روبیکا از GitHub بسته است؛ پروکسی‌های ایرانی رایگان
+# فقط برای آپلود فایل استفاده می‌شوند (ترافیک HTTPS رمزنگاری‌شده می‌ماند)
+PROXY_SRC = ("https://raw.githubusercontent.com/proxifly/free-proxy-list/"
+             "main/proxies/countries/IR/data.txt")
+_good = {}
+
+def good_proxies(host_url):
+    if host_url in _good:
+        return _good[host_url]
+    _good[host_url] = []
+    try:
+        txt = requests.request("GET", PROXY_SRC, timeout=30).text
+    except Exception as e:
+        print("proxy list error:", str(e)[:100])
+        return []
+    cands = []
+    for l in txt.splitlines():
+        l = l.strip()
+        if not l:
+            continue
+        if "://" not in l:
+            l = "http://" + l
+        if l.startswith("http"):
+            cands.append(l)
+
+    def t(p):
+        try:
+            requests.request("GET", host_url,
+                             proxies={"http": p, "https": p}, timeout=10)
+            return p
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(30) as ex:
+        _good[host_url] = [p for p in ex.map(t, cands) if p]
+    print("good proxies:", len(_good[host_url]), "of", len(cands))
+    return _good[host_url]
+
+def rubika_upload(url, name, data):
+    try:
+        return requests.post(url, files={"file": (name, data)},
+                             timeout=(5, 300)).json()
+    except Exception as e:
+        print("direct upload failed:", str(e)[:80])
+    host = "/".join(url.split("/")[:3]) + "/"
+    last = None
+    for p in good_proxies(host):
+        try:
+            r = requests.post(url, files={"file": (name, data)},
+                              proxies={"http": p, "https": p},
+                              timeout=(10, 300))
+            j = r.json()
+            print("uploaded via proxy", p)
+            return j
+        except Exception as e:
+            print("proxy upload failed", p, str(e)[:60])
+            last = e
+    raise Exception(last or "no working proxy")
+
 def rubika_send(chat, rtype, text, name, data, reply):
     if not (RT and chat):
         return None
     last = None
-    for attempt in range(8):
+    for attempt in range(4):
         try:
             if rtype is None:
                 body = {"chat_id": chat, "text": text}
@@ -125,9 +185,7 @@ def rubika_send(chat, rtype, text, name, data, reply):
                                   json={"type": rtype},
                                   timeout=(15, 60)).json()
                 print("rubika upload host:", u["data"]["upload_url"][:40])
-                up = requests.post(u["data"]["upload_url"],
-                                   files={"file": (name, data)},
-                                   timeout=(15, 300)).json()
+                up = rubika_upload(u["data"]["upload_url"], name, data)
                 body = {"chat_id": chat, "file_id": up["data"]["file_id"],
                         "text": text}
                 if reply:
