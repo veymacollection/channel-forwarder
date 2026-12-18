@@ -1,0 +1,55 @@
+name: proxytest
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: test iran proxies against rubika upload server
+        run: |
+          python - <<'EOF'
+          import requests
+          import concurrent.futures as cf
+
+          URL = "https://messengerg2f1.rubika.ir/"
+          SRC = "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/countries/IR/data.txt"
+
+          try:
+              r = requests.get(URL, timeout=12)
+              print("DIRECT", r.status_code)
+          except Exception as e:
+              print("DIRECT failed:", str(e)[:80])
+
+          try:
+              txt = requests.get(SRC, timeout=30).text
+          except Exception as e:
+              print("list download failed:", e)
+              raise SystemExit
+
+          proxies = []
+          for line in txt.splitlines():
+              line = line.strip()
+              if not line:
+                  continue
+              if "://" not in line:
+                  line = "http://" + line
+              if line.startswith("http"):
+                  proxies.append(line)
+          print("proxies to test:", len(proxies))
+
+          def test(p):
+              try:
+                  r = requests.get(URL, proxies={"http": p, "https": p},
+                                   timeout=12)
+                  return p, r.status_code
+              except Exception:
+                  return p, None
+
+          ok = 0
+          with cf.ThreadPoolExecutor(30) as ex:
+              for p, s in ex.map(test, proxies):
+                  if s is not None:
+                      ok += 1
+                      print("OK", p, s)
+          print("working:", ok, "of", len(proxies))
+          EOF
